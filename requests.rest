@@ -1,0 +1,93 @@
+@host = http://localhost:8081
+
+# >>> Ako već imaš kupce sa ID 2 ili 3, koristi jednog od njih:
+@customerId = 2
+#@customerId = 3
+
+# (opciono) Health
+###
+GET {{host}}/actuator/health
+
+# 1) LISTA kupaca
+###
+GET {{host}}/api/customer
+
+# 2) (OPCIONO) KREIRAJ novog kupca  -> čuva se kao 'createCustomer'
+###
+# @name createCustomer
+POST {{host}}/api/customer
+Content-Type: application/json
+
+{
+  "firstName": "Mila",
+  "lastName": "Pejcic",
+  "email": "mila@example.com",
+  "phone": "+38160123456",
+  "umcn": "1234567890123",
+  "taxId": "109876543"
+}
+
+# 3) (OPCIONO) Ako si napravio kupca gore, PREBACI customerId na novog:
+###
+@customerId = {{createCustomer.response.body.$.id}}
+
+# 4) PROVERI kupca po ID
+###
+GET {{host}}/api/customer/{{customerId}}
+
+# 5) DODAJ STAVKU U KORPU za tog kupca
+###
+# @name addToCart
+POST {{host}}/api/cart
+Content-Type: application/json
+
+{
+  "customer": { "id": {{customerId}} },
+  "productId": 555,
+  "productName": "Kaciga",
+  "price": 2999
+}
+
+# 6) LISTA KORPE za kupca
+###
+GET {{host}}/api/cart/customer/{{customerId}}
+
+# 7A) KREIRAJ NARUDŽBINU IZ KORPE (preporučeno)
+###
+# @name createOrderFromCart
+POST {{host}}/api/orders/from-cart?customerId={{customerId}}
+
+# 7B) ALTERNATIVA: direktno kreiraj narudžbinu (ako backend podržava ovaj POST)
+###
+# @name createOrder
+POST {{host}}/api/orders
+Content-Type: application/json
+
+{
+  "customer": { "id": {{customerId}} },
+  "productId": 555,
+  "productName": "Kaciga",
+  "quantity": 2,
+  "price": 2999
+}
+
+# 8) (OPCIONO) Postavi orderId iz odgovora (radi ako endpoint vraća telo sa 'id')
+###
+@orderId = {{createOrder.response.body.$.id}}
+#@orderId = {{createOrderFromCart.response.body.$.id}}
+
+# 9) (OPCIONO) OZNAČI NARUDŽBINU KAO PLAĆENU (ako postoji ovaj endpoint)
+###
+PUT {{host}}/api/orders/{{orderId}}/pay
+
+# 10) PORUDŽBINE ZA KUPCA
+###
+GET {{host}}/api/orders/customer/{{customerId}}
+
+# 11) SVE LISTE (rekap)
+###
+GET {{host}}/api/customer
+###
+GET {{host}}/api/cart
+###
+GET {{host}}/api/orders

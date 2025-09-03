@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+  <meta charset="UTF-8" />
+  <title>Narudžbine</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer"/>
+  <link rel="stylesheet" href="/assets/css/app.css">
+</head>
+<body data-bs-theme="dark">
+
+  <div id="site-header"></div>
+
+  <div class="container my-4">
+    <div class="d-flex align-items-center justify-content-between mb-3">
+      <h2 class="mb-0">Narudžbine</h2>
+      <div class="d-flex align-items-center gap-2">
+        <label for="customerSelect" class="form-label mb-0 me-2">Kupac:</label>
+        <select id="customerSelect" class="form-select form-select-sm" style="width:280px"></select>
+      </div>
+    </div>
+
+    <div id="ordersList">Učitavam…</div>
+
+    <div class="mt-4">
+      <a class="btn btn-outline-light" href="/cart.html"><i class="fa-solid fa-arrow-left"></i> Nazad na korpu</a>
+    </div>
+  </div>
+
+  <div id="site-footer"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>
+  <script src="/assets/js/app.js"></script>
+  <script>
+    const API_BASE = window.API_BASE ?? ((location.port === '8081') ? '' : 'http://localhost:8081');
+
+    const ordersList = document.getElementById('ordersList');
+    const customerSelect = document.getElementById('customerSelect');
+
+    function getCustomerIdFromUrl(){
+      const p = new URLSearchParams(location.search);
+      const v = p.get('customerId');
+      return v ? Number(v) : null;
+    }
+
+    // Pametno formatiranje datuma (podržava ISO string, ms i sekunde)
+    function toMs(d){
+      if (d == null || d === '') return NaN;
+      if (typeof d === 'number') return d > 1e12 ? d : d * 1000; // sekunde -> ms
+      const num = Number(d);
+      if (Number.isFinite(num)) return num > 1e12 ? num : num * 1000;
+      const t = Date.parse(d);
+      return Number.isFinite(t) ? t : NaN;
+    }
+    function fmtDateSmart(d){
+      const ms = toMs(d);
+      return Number.isFinite(ms) ? new Date(ms).toLocaleString('sr-RS') : (d || '');
+    }
+    function orderTime(o){
+      // prioritet: created*, pa updated*
+      return toMs(
+        o.createdAt ?? o.created_at ?? o.dateCreated ?? o.created ?? o.timeCreated ??
+        o.updatedAt ?? o.updated_at ?? null
+      );
+    }
+
+    function n(v){ const x=Number(v); return Number.isFinite(x)?x:0; }
+
+    async function loadCustomers(){
+      const res = await fetch(`${API_BASE}/api/customer`);
+      if(!res.ok) throw new Error('Ne mogu da učitam kupce');
+      const customers = await res.json();
+      if(!Array.isArray(customers) || customers.length===0){
+        customerSelect.innerHTML = '<option value="">Nema kupaca</option>';
+        throw new Error('Nema kupaca.');
+      }
+      const urlId = getCustomerIdFromUrl();
+      const saved = Number(localStorage.getItem('customerId')) || null;
+      const activeId = urlId || saved || customers[0].id;
+
+      customerSelect.innerHTML = '';
+      for(const c of customers){
+        const opt = document.createElement('option');
+        opt.value = c.id;
+        opt.textContent = `${c.firstName ?? ''} ${c.lastName ?? ''} (ID: ${c.id})`.trim();
+        customerSelect.appendChild(opt);
+      }
+      customerSelect.value = String(activeId);
+      localStorage.setItem('customerId', String(activeId));
+
+      customerSelect.onchange = () => {
+        const id = Number(customerSelect.value);
+        localStorage.setItem('customerId', String(id));
+        loadOrders(id);
+      };
+
+      return activeId;
+    }
+
+    function extractItems(order){
+      const cands = ['items','orderItems','cartItems','products','lines','entries','details'];
+      for(const k of cands){ if(Array.isArray(order?.[k])) return order[k]; }
+      if(order?.productName || order?.productId || order?.price){
+        return [{ productId: order.productId ?? null, productName: order.productName ?? 'Proizvod',
+                  quantity: order.quantity ?? 1, price: order.price ?? order.total ?? 0 }];
+      }
+      return [];
+    }
+    function computeTotal(order){
+      const direct = n(order.total ?? order.totalPrice ?? order.amount ?? order.sum);
+      if(direct) return direct;
+      return extractItems(order).reduce((s,it)=> s + n(it.quantity ?? 1)*n(it.price ?? it.unitPrice ?? it.value), 0);
+    }
+    function getCustomerName(order){
+      const c = order.customer || {};
+      const name = [c.firstName, c.lastName].filter(Boolean).join(' ');
+      return name || (c.id ? `Kupac #${c.id}` : '');
+    }
+    function getStatus(order){ return order.status || order.orderStatus || 'kreirano'; }
+
+    async function loadOrders(customerId){
+      ordersList.textContent = 'Učitavam…';
+      let res = await fetch(`${API_BASE}/api/orders/customer/${customerId}`);
+      if(!res.ok){
+        ordersList.innerHTML = '<p class="text-danger">Greška pri učitavanju narudžbina.</p>';
+        return;
+      }
+      let orders = await res.json();
+      if(!Array.isArray(orders)) orders = [];
+
+      // sortiranje — najnovije na vrhu
+      orders.sort((a, b) => {
+        const ta = orderTime(a), tb = orderTime(b);
+        if (Number.isFinite(ta) && Number.isFinite(tb)) return tb - ta;
+        if (Number.isFinite(ta)) return -1;
+        if (Number.isFinite(tb)) return 1;
+        // Fallback: po ID-u silazno
+        const ia = Number(a.id) || -Infinity;
+        const ib = Number(b.id) || -Infinity;
+        return ib - ia;
+      });
+
+      renderOrders(orders);
+    }
+
+    function renderOrders(orders){
+      if(!orders.length){
+        ordersList.innerHTML = '<p>Za izabranog kupca nema narudžbina.</p>';
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      for(const o of orders){
+        const items = extractItems(o);
+        const total = computeTotal(o);
+        const customer = getCustomerName(o);
+        const when = o.createdAt || o.created_at || o.dateCreated || o.created || o.timeCreated || o.updatedAt || o.updated_at || '';
+        const status = getStatus(o);
+
+        const card = document.createElement('div');
+        card.className = 'card mb-3';
+        card.innerHTML = `
+          <div class="card-body d-flex align-items-center justify-content-between">
+            <div>
+              <h5 class="mb-0">Narudžbina #${o.id ?? '—'}</h5>
+              <small class="text-secondary">${customer ? 'Kupac: '+customer+' • ' : ''}${fmtDateSmart(when)}</small>
+            </div>
+            <div>
+              <span class="badge me-2 text-light text-uppercase" style="background:rgba(255,255,255,.1); border:1px solid rgba(255,255,255,.15)">${status}</span>
+              <span class="badge bg-success">Ukupno: ${total}</span>
+            </div>
+          </div>
+        `;
+        if(items.length){
+          const tbl = document.createElement('table');
+          tbl.className = 'table table-dark table-sm table-striped mt-3 mb-0';
+          const rows = items.map(it=>`
+            <tr>
+              <td style="width:90px;">${it.productId ?? it.id ?? ''}</td>
+              <td>${it.productName ?? it.name ?? 'Proizvod'}</td>
+              <td style="width:90px;">${it.quantity ?? 1}</td>
+              <td style="width:120px;">${it.price ?? it.unitPrice ?? it.value ?? ''}</td>
+            </tr>
+          `).join('');
+          tbl.innerHTML = `<thead><tr><th>ID</th><th>Proizvod</th><th>Količina</th><th>Cena</th></tr></thead><tbody>${rows}</tbody>`;
+          card.appendChild(tbl);
+        }
+        frag.appendChild(card);
+      }
+      ordersList.innerHTML = '';
+      ordersList.appendChild(frag);
+    }
+
+    (async function init(){
+      try{
+        const activeId = await loadCustomers();
+        await loadOrders(activeId);
+      }catch(e){
+        console.error(e);
+        ordersList.innerHTML = '<p class="text-danger">Greška pri inicijalizaciji.</p>';
+      }
+    })();
+  </script>
+</body>
+</html>
